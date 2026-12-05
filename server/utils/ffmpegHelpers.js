@@ -6,6 +6,7 @@ const fs = require('../libs/fsExtra')
 const Path = require('path')
 const Logger = require('../Logger')
 const { filePathToPOSIX, copyToExisting } = require('./fileUtils')
+const { getProxyAgent } = require('./proxyAgent')
 
 function escapeSingleQuotes(path) {
   // A ' within a quoted string is escaped with '\'' in ffmpeg (see https://www.ffmpeg.org/ffmpeg-utils.html#Quoting-and-escaping)
@@ -109,10 +110,17 @@ module.exports.downloadPodcastEpisode = (podcastEpisodeDownload) => {
     // Some podcasts fail due to user agent strings
     // See: https://github.com/advplyr/audiobookshelf/issues/3246 (requires iTMS user agent)
     // See: https://github.com/advplyr/audiobookshelf/issues/4401 (requires no iTMS user agent)
-    const userAgents = ['audiobookshelf (+https://audiobookshelf.org; like iTMS)', 'audiobookshelf (+https://audiobookshelf.org)']
+    let userAgents = ['audiobookshelf (+https://audiobookshelf.org; like iTMS)', 'audiobookshelf (+https://audiobookshelf.org)']
+
+    // Patreon rejects the default user agents
+    if (/^https?:\/\/(?:[^/]+\.)?patreon\.com\//i.test(podcastEpisodeDownload.url)) {
+      userAgents = ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36']
+    }
 
     let response = null
     let lastError = null
+
+    const agent = global.DisableSsrfRequestFilter?.(podcastEpisodeDownload.url) ? getProxyAgent(podcastEpisodeDownload.url) : ssrfFilter(podcastEpisodeDownload.url)
 
     for (const userAgent of userAgents) {
       try {
@@ -120,13 +128,14 @@ module.exports.downloadPodcastEpisode = (podcastEpisodeDownload) => {
           url: podcastEpisodeDownload.url,
           method: 'GET',
           responseType: 'stream',
+          proxy: false,
           headers: {
             Accept: '*/*',
             'User-Agent': userAgent
           },
           timeout: global.PodcastDownloadTimeout,
-          httpAgent: global.DisableSsrfRequestFilter?.(podcastEpisodeDownload.url) ? null : ssrfFilter(podcastEpisodeDownload.url),
-          httpsAgent: global.DisableSsrfRequestFilter?.(podcastEpisodeDownload.url) ? null : ssrfFilter(podcastEpisodeDownload.url)
+          httpAgent: agent,
+          httpsAgent: agent
         })
 
         Logger.debug(`[ffmpegHelpers] Successfully connected with User-Agent: ${userAgent}`)
